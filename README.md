@@ -2,6 +2,8 @@
 
 > A self-hosted web portal for managing Azure infrastructure — firewall rules, Application Gateway, WAF policy, IP groups, and spoke networks — backed by Terraform `.tfvars` files stored in Azure Blob Storage.
 
+![InfraDesk menu](menu.png)
+
 ---
 
 ## The Problem
