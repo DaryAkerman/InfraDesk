@@ -1,0 +1,30 @@
+locals {
+  private_service_connection_name = coalesce(var.private_service_connection_name, "${var.name}-psc")
+}
+
+resource "azurerm_private_endpoint" "this" {
+  name                = var.name
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  subnet_id           = var.subnet_id
+
+  private_service_connection {
+    name                           = local.private_service_connection_name
+    private_connection_resource_id = var.target_resource_id
+    subresource_names              = var.subresource_names
+    is_manual_connection           = var.is_manual_connection
+    request_message                = var.request_message
+  }
+
+  dynamic "private_dns_zone_group" {
+    for_each = length(var.private_dns_zone_ids) > 0 ? [1] : []
+    content {
+      name                 = "${var.name}-dzg"
+      private_dns_zone_ids = var.private_dns_zone_ids
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [tags, private_dns_zone_group]
+  }
+}

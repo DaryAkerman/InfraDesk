@@ -1,0 +1,61 @@
+# ─── Dependencies ─────────────────────────────────────────────────────────────
+node_modules/
+
+# ─── Build output ─────────────────────────────────────────────────────────────
+dist/
+build/
+client/dist/
+server/dist/
+
+# ─── Environment / secrets ────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+*.env
+
+# ─── Logs ─────────────────────────────────────────────────────────────────────
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ─── Local test data (may contain real infra values) ─────────────────────────
+server/testing/
+
+# ─── Terraform ────────────────────────────────────────────────────────────────
+**/.terraform/
+**/*.tfstate
+**/*.tfstate.*
+**/crash.log
+**/.terraform.lock.hcl
+
+# tfvars may contain secrets — never commit them
+**/*.tfvars
+**/*.tfvars.json
+# To allow specific non-secret tfvars, add an exception below:
+# !environments/example.tfvars
+
+# ─── Deployment artifacts ─────────────────────────────────────────────────────
+*.zip
+*.tar.gz
+
+# ─── Claude Code ──────────────────────────────────────────────────────────────
+.claude/
+
+# ─── OS files ─────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ─── Editor / IDE ─────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+
+# ─── Test / coverage ──────────────────────────────────────────────────────────
+coverage/
+.nyc_output/

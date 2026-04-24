@@ -1,0 +1,108 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# azure-pipelines-backend.yml  –  Build & deploy backend to Azure App Service
+#
+# Required pipeline variables (set in Azure DevOps UI → Pipelines → Edit → Variables):
+#   AZURE_SERVICE_CONNECTION  – name of the Azure RM service connection
+#   AGENT_POOL                – name of the Azure DevOps agent pool
+#   RESOURCE_GROUP            – Azure resource group containing the App Service
+#   BACKEND_APP               – Azure App Service name for the backend
+# ─────────────────────────────────────────────────────────────────────────────
+
+trigger:
+  branches:
+    include:
+      - master
+  paths:
+    include:
+      - server/**
+      - package.json
+      - package-lock.json
+
+pool:
+  name: $(AGENT_POOL)
+
+variables:
+  NODE_VERSION: '20.x'
+
+stages:
+# ── Stage 1: Build ───────────────────────────────────────────────────────────
+- stage: Build
+  displayName: 'Build Backend'
+  jobs:
+  - job: BuildBackend
+    displayName: 'Compile and package backend'
+    steps:
+
+    - task: NodeTool@0
+      displayName: 'Use Node $(NODE_VERSION)'
+      inputs:
+        versionSpec: $(NODE_VERSION)
+
+    - script: npm ci
+      displayName: 'Install root dependencies (npm ci)'
+      workingDirectory: $(Build.SourcesDirectory)
+
+    - script: npm run build --workspace=server
+      displayName: 'Build backend (tsc → server/dist)'
+      workingDirectory: $(Build.SourcesDirectory)
+
+    - bash: |
+        set -euo pipefail
+        STAGING="$(mktemp -d)/backend"
+        mkdir -p "$STAGING"
+
+        # Compiled output only — Oryx will run npm install on Linux
+        cp -r server/dist "$STAGING/dist"
+
+        # Minimal package.json — no build script so Oryx skips the build step
+        node -e "
+          const p = require('./server/package.json');
+          const out = {
+            name: p.name,
+            version: p.version,
+            scripts: { start: 'node dist/index.js' },
+            dependencies: p.dependencies
+          };
+          process.stdout.write(JSON.stringify(out, null, 2));
+        " > "$STAGING/package.json"
+
+        cd "$STAGING"
+        zip -r "$(Build.ArtifactStagingDirectory)/backend.zip" .
+        echo "Backend zip size: $(du -sh $(Build.ArtifactStagingDirectory)/backend.zip | cut -f1)"
+      displayName: 'Package backend → backend.zip'
+      workingDirectory: $(Build.SourcesDirectory)
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish artifact (drop)'
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+        ArtifactName:  'drop'
+        publishLocation: 'Container'
+
+# ── Stage 2: Deploy ──────────────────────────────────────────────────────────
+- stage: Deploy
+  displayName: 'Deploy Backend'
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+
+  - deployment: DeployBackend
+    displayName: 'Deploy backend → $(BACKEND_APP)'
+    environment: 'production'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: AzureCLI@2
+            displayName: 'az webapp deploy — backend'
+            inputs:
+              azureSubscription: '$(AZURE_SERVICE_CONNECTION)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                az webapp deploy \
+                  --resource-group "$(RESOURCE_GROUP)" \
+                  --name "$(BACKEND_APP)" \
+                  --src-path "$(Pipeline.Workspace)/drop/backend.zip" \
+                  --type zip \
+                  --async false

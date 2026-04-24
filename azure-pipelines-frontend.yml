@@ -1,0 +1,121 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# azure-pipelines-frontend.yml  –  Build & deploy frontend to Azure App Service
+#
+# Required pipeline variables (set in Azure DevOps UI → Pipelines → Edit → Variables):
+#   AZURE_SERVICE_CONNECTION  – name of the Azure RM service connection
+#   AGENT_POOL                – name of the Azure DevOps agent pool
+#   RESOURCE_GROUP            – Azure resource group containing the App Service
+#   FRONTEND_APP              – Azure App Service name for the frontend
+#   VITE_AZURE_CLIENT_ID      – Azure AD app registration client ID (baked into JS bundle)
+#   VITE_AZURE_TENANT_ID      – Azure AD tenant ID (baked into JS bundle)
+#   VITE_API_SCOPE            – API scope URI, e.g. api://<clientId>/firewall.write
+#   VITE_API_BASE_URL         – (optional) backend base URL if different from frontend origin
+# ─────────────────────────────────────────────────────────────────────────────
+
+trigger:
+  branches:
+    include:
+      - master
+  paths:
+    include:
+      - client/**
+      - package.json
+      - package-lock.json
+
+pool:
+  name: $(AGENT_POOL)
+
+variables:
+  NODE_VERSION: '20.x'
+
+stages:
+# ── Stage 1: Build ───────────────────────────────────────────────────────────
+- stage: Build
+  displayName: 'Build Frontend'
+  jobs:
+  - job: BuildFrontend
+    displayName: 'Compile and package frontend'
+    steps:
+
+    - task: NodeTool@0
+      displayName: 'Use Node $(NODE_VERSION)'
+      inputs:
+        versionSpec: $(NODE_VERSION)
+
+    - script: npm ci
+      displayName: 'Install root dependencies (npm ci)'
+      workingDirectory: $(Build.SourcesDirectory)
+
+    - script: npm run build --workspace=client
+      displayName: 'Build frontend (vite → client/dist)'
+      workingDirectory: $(Build.SourcesDirectory)
+      env:
+        VITE_AZURE_CLIENT_ID: $(VITE_AZURE_CLIENT_ID)
+        VITE_AZURE_TENANT_ID: $(VITE_AZURE_TENANT_ID)
+        VITE_API_SCOPE:       $(VITE_API_SCOPE)
+        VITE_API_BASE_URL:    $(VITE_API_BASE_URL)
+
+    - bash: |
+        set -euo pipefail
+        STAGING="$(mktemp -d)/frontend"
+        mkdir -p "$STAGING"
+
+        # Built React bundle + proxy server — no node_modules
+        cp -r client/dist "$STAGING/dist"
+        cp client/server.cjs "$STAGING/"
+
+        # Minimal package.json — only the two runtime deps, no build script
+        node -e "
+          const p = require('./client/package.json');
+          const out = {
+            name: p.name,
+            version: p.version,
+            scripts: { start: 'node server.cjs' },
+            dependencies: {
+              express: p.dependencies.express,
+              'http-proxy-middleware': p.dependencies['http-proxy-middleware']
+            }
+          };
+          process.stdout.write(JSON.stringify(out, null, 2));
+        " > "$STAGING/package.json"
+
+        cd "$STAGING"
+        zip -r "$(Build.ArtifactStagingDirectory)/frontend.zip" .
+        echo "Frontend zip size: $(du -sh $(Build.ArtifactStagingDirectory)/frontend.zip | cut -f1)"
+      displayName: 'Package frontend → frontend.zip'
+      workingDirectory: $(Build.SourcesDirectory)
+
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish artifact (drop)'
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+        ArtifactName:  'drop'
+        publishLocation: 'Container'
+
+# ── Stage 2: Deploy ──────────────────────────────────────────────────────────
+- stage: Deploy
+  displayName: 'Deploy Frontend'
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+
+  - deployment: DeployFrontend
+    displayName: 'Deploy frontend → $(FRONTEND_APP)'
+    environment: 'production'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: AzureCLI@2
+            displayName: 'az webapp deploy — frontend'
+            inputs:
+              azureSubscription: '$(AZURE_SERVICE_CONNECTION)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                az webapp deploy \
+                  --resource-group "$(RESOURCE_GROUP)" \
+                  --name "$(FRONTEND_APP)" \
+                  --src-path "$(Pipeline.Workspace)/drop/frontend.zip" \
+                  --type zip \
+                  --async false
